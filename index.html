@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <title>PDF Extractor -> Google Sheets</title>
-  <script src="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 1150px; margin: 24px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
     h1 { font-size: 22px; margin-bottom: 16px; }
@@ -63,7 +62,7 @@
   <button class="clear-btn" type="button" onclick="resetAll()">Clear all</button>
 
 
-  <div class="report" id="report">Initializing...</div>
+  <div class="report" id="report">Loading PDF engine...</div>
 
 
   <div class="grid">
@@ -101,17 +100,48 @@
 
 
   const reportEl = document.getElementById('report');
+  let listSO = [], listTSO = [], listScraps = [], logs = [];
 
 
-  if (typeof pdfjsLib === 'undefined') {
-    reportEl.textContent = 'ERROR: Failed to load PDF.js engine (check your internet connection or ad blocker).';
-  } else {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-    reportEl.textContent = 'Ready. Click a dropzone or drag & drop PDF files onto it...';
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
   }
 
 
-  let listSO = [], listTSO = [], listScraps = [], logs = [];
+  async function initEngine() {
+    const sources = [
+      {
+        lib: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+        worker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
+      },
+      {
+        lib: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
+        worker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'
+      }
+    ];
+
+
+    for (const src of sources) {
+      try {
+        await loadScript(src.lib);
+        if (typeof pdfjsLib !== 'undefined') {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = src.worker;
+          reportEl.textContent = 'Ready. Click a dropzone or drag & drop PDF files onto it...';
+          return;
+        }
+      } catch (e) {}
+    }
+    reportEl.textContent = 'ERROR: Network blocked external PDF libraries (cdnjs / jsdelivr).';
+  }
+
+
+  initEngine();
 
 
   document.querySelectorAll('.dropzone').forEach(zone => {
@@ -168,6 +198,10 @@
 
 
   async function handleFiles(files, tag, zoneName) {
+    if (typeof pdfjsLib === 'undefined') {
+      reportEl.textContent = 'ERROR: PDF engine not loaded yet.';
+      return;
+    }
     const pdfFiles = Array.from(files).filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
     if (!pdfFiles.length) return;
 
@@ -198,11 +232,11 @@
         let cSO = 0, cTSO = 0, cScraps = 0;
         let match;
         rowRegex.lastIndex = 0;
-        const suffix = tag ? \t${tag} : '';
+        const suffix = tag ? `\t${tag}` : '';
 
 
         while ((match = rowRegex.exec(text)) !== null) {
-          const line = ${match[1]}\t${match[2]}\t${match[3]}${suffix};
+          const line = `${match[1]}\t${match[2]}\t${match[3]}${suffix}`;
           if (isScraps) {
             listScraps.push(line);
             cScraps++;
@@ -218,7 +252,7 @@
 
         const totalFile = cSO + cTSO + cScraps;
         const trList = Array.from(trackings).join(', ') || 'NONE';
-        logs.push([${zoneName}] ${file.name} | Pages: ${pages} | Trackings (${trackings.size}): ${trList} | DE-SO: ${cSO}, DE-TSO: ${cTSO}, Scraps: ${cScraps} | TOTAL: ${totalFile});
+        logs.push(`[${zoneName}] ${file.name} | Pages: ${pages} | Trackings (${trackings.size}): ${trList} | DE-SO: ${cSO}, DE-TSO: ${cTSO}, Scraps: ${cScraps} | TOTAL: ${totalFile}`);
       }
       updateUI();
     } catch (err) {
@@ -239,11 +273,11 @@
 
 
     const total = listSO.length + listTSO.length + listScraps.length;
-    document.getElementById('report').textContent =
-      === SUMMARY REPORT ===\n +
+    reportEl.textContent =
+      `=== SUMMARY REPORT ===\n` +
       logs.join('\n') +
-      \n--------------------------------------------------\n +
-      TOTAL EXTRACTED ROWS: ${total}  (DE-SO: ${listSO.length} | DE-TSO: ${listTSO.length} | Scraps: ${listScraps.length});
+      `\n--------------------------------------------------\n` +
+      `TOTAL EXTRACTED ROWS: ${total}  (DE-SO: ${listSO.length} | DE-TSO: ${listTSO.length} | Scraps: ${listScraps.length})`;
   }
 
 
