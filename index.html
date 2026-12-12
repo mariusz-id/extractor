@@ -80,7 +80,7 @@
         <div><span class="card-title">Scraps</span> <span class="badge" id="count-scraps">0</span></div>
         <button type="button" onclick="copyBox('out-scraps', this)">Copy</button>
       </div>
-      <textarea id="out-scraps" readonly placeholder="Rows from multi-tracking PDFs will appear here..."></textarea>
+      <textarea id="out-scraps" readonly placeholder="Rows from multi-tracking sections will appear here..."></textarea>
     </div>
   </div>
 
@@ -169,7 +169,6 @@
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
-      // Zachowujemy podział na linie według współrzędnej Y tekstu
       let lastY = null;
       let pageLines = [];
       let currentLine = [];
@@ -199,46 +198,58 @@
     reportEl.textContent = 'Processing files...';
 
     const rowRegex = /\b(LAB\d+)\s+(\d+)\s+(DE-(?:T?SO)\d+)\b/g;
-    // Szuka wyłącznie linii zawierającej "Tracking No." i pobiera kody tracking z tej linii (lub kolejnej, jeśli jest zawinięta)
-    const trackingLineRegex = /Tracking No\.?:?\s*([^\n]+(?:\n(?![A-Z][a-z]+:)[^\n]+)*)/gi;
-    // Kody tracking (np. UPS 1Z... lub inne długie kody alfanumeryczne min. 12 znaków, zawierające przynajmniej jedną cyfrę)
-    const trackingCodeRegex = /\b(?=[A-Z0-9]*\d)[A-Z0-9]{12,}\b/g;
+    // Dzieli cały tekst dokumentu na sekcje rozpoczynające się od każdego nagłówka "Tracking No.:"
+    const sectionSplitRegex = /(?=Tracking No\.?:)/gi;
+    const headerExtractRegex = /^Tracking No\.?:?\s*([\s\S]*?)(?=\bName\b|\bOptician\b|\bLAB\d+\b|$)/i;
+    const trackingCodeRegex = /\b(?!LAB\d|DE-)[A-Z0-9]{10,}\b/g;
 
     try {
       for (const file of pdfFiles) {
         const { text, pages } = await extractTextFromPDF(file);
 
-        const trackings = new Set();
-        let headerMatch;
-        trackingLineRegex.lastIndex = 0;
-        while ((headerMatch = trackingLineRegex.exec(text)) !== null) {
-          const codes = headerMatch[1].match(trackingCodeRegex);
-          if (codes) codes.forEach(c => trackings.add(c));
-        }
-        const isScraps = trackings.size > 1;
+        // Podział pliku na osobne sekcje (np. str. 1-11 jako sekcja 1, str. 12 jako sekcja 2 itd.)
+        const sections = text.split(sectionSplitRegex).filter(s => s.trim().length > 0);
 
         let cSO = 0, cTSO = 0, cScraps = 0;
-        let match;
-        rowRegex.lastIndex = 0;
+        let allDetectedTrackings = [];
         const suffix = tag ? `\t${tag}` : '';
 
-        while ((match = rowRegex.exec(text)) !== null) {
-          const line = `${match[1]}\t${match[2]}\t${match[3]}${suffix}`;
-          if (isScraps) {
-            listScraps.push(line);
-            cScraps++;
-          } else if (match[3].startsWith('DE-TSO')) {
-            listTSO.push(line);
-            cTSO++;
-          } else if (match[3].startsWith('DE-SO')) {
-            listSO.push(line);
-            cSO++;
+        for (const section of sections) {
+          const headerMatch = section.match(headerExtractRegex);
+          const sectionTrackings = new Set();
+
+          if (headerMatch) {
+            const codes = headerMatch[1].match(trackingCodeRegex);
+            if (codes) codes.forEach(c => sectionTrackings.add(c));
+          }
+
+          if (sectionTrackings.size > 0) {
+            allDetectedTrackings.push(Array.from(sectionTrackings).join('/'));
+          }
+
+          // Dana sekcja trafia do Scraps TYLKO wtedy, gdy jej własny nagłówek ma >1 numer tracking
+          const isSectionScraps = sectionTrackings.size > 1;
+
+          let match;
+          rowRegex.lastIndex = 0;
+          while ((match = rowRegex.exec(section)) !== null) {
+            const line = `${match[1]}\t${match[2]}\t${match[3]}${suffix}`;
+            if (isSectionScraps) {
+              listScraps.push(line);
+              cScraps++;
+            } else if (match[3].startsWith('DE-TSO')) {
+              listTSO.push(line);
+              cTSO++;
+            } else if (match[3].startsWith('DE-SO')) {
+              listSO.push(line);
+              cSO++;
+            }
           }
         }
 
         const totalFile = cSO + cTSO + cScraps;
-        const trList = Array.from(trackings).join(', ') || 'NONE';
-        logs.push(`[${zoneName}] ${file.name} | Pages: ${pages} | Trackings (${trackings.size}): ${trList} | DE-SO: ${cSO}, DE-TSO: ${cTSO}, Scraps: ${cScraps} | TOTAL: ${totalFile}`);
+        const trSummary = allDetectedTrackings.join(' | ') || 'NONE';
+        logs.push(`[${zoneName}] ${file.name} | Pages: ${pages} | Sections: ${sections.length} (${trSummary}) | DE-SO: ${cSO}, DE-TSO: ${cTSO}, Scraps: ${cScraps} | TOTAL: ${totalFile}`);
       }
       updateUI();
     } catch (err) {
