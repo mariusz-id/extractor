@@ -32,9 +32,7 @@
 </head>
 <body>
 
-
   <h1>PDF List Extractor -> Google Sheets</h1>
-
 
   <div class="drop-grid">
     <label class="dropzone" data-tag="" data-zone-name="Frame Lab">
@@ -43,13 +41,11 @@
       <input type="file" accept=".pdf,application/pdf" multiple style="display:none">
     </label>
 
-
     <label class="dropzone fc" data-tag="FC" data-zone-name="Frame Coming">
       <span class="drop-title">Frame Coming</span>
       <span class="drop-sub">Drag & drop PDF or click<br>(adds <strong>FC</strong> in 4th column)</span>
       <input type="file" accept=".pdf,application/pdf" multiple style="display:none">
     </label>
-
 
     <label class="dropzone wf" data-tag="WF" data-zone-name="Without Frame">
       <span class="drop-title">Without Frame</span>
@@ -58,12 +54,9 @@
     </label>
   </div>
 
-
   <button class="clear-btn" type="button" onclick="resetAll()">Clear all</button>
 
-
   <div class="report" id="report">Loading PDF engine...</div>
-
 
   <div class="grid">
     <div class="card">
@@ -74,7 +67,6 @@
       <textarea id="out-so" readonly placeholder="DE-SO rows will appear here..."></textarea>
     </div>
 
-
     <div class="card">
       <div class="card-header">
         <div><span class="card-title">DE-TSO</span> <span class="badge" id="count-tso">0</span></div>
@@ -82,7 +74,6 @@
       </div>
       <textarea id="out-tso" readonly placeholder="DE-TSO rows will appear here..."></textarea>
     </div>
-
 
     <div class="card">
       <div class="card-header">
@@ -93,15 +84,12 @@
     </div>
   </div>
 
-
 <script>
   window.addEventListener('dragover', e => e.preventDefault(), false);
   window.addEventListener('drop', e => e.preventDefault(), false);
 
-
   const reportEl = document.getElementById('report');
   let listSO = [], listTSO = [], listScraps = [], logs = [];
-
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -112,7 +100,6 @@
       document.head.appendChild(s);
     });
   }
-
 
   async function initEngine() {
     const sources = [
@@ -125,7 +112,6 @@
         worker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'
       }
     ];
-
 
     for (const src of sources) {
       try {
@@ -140,15 +126,12 @@
     reportEl.textContent = 'ERROR: Network blocked external PDF libraries (cdnjs / jsdelivr).';
   }
 
-
   initEngine();
-
 
   document.querySelectorAll('.dropzone').forEach(zone => {
     const input = zone.querySelector('input[type="file"]');
     const tag = zone.dataset.tag;
     const zoneName = zone.dataset.zoneName;
-
 
     zone.addEventListener('dragover', e => {
       e.preventDefault();
@@ -156,13 +139,11 @@
       zone.classList.add('dragover');
     });
 
-
     zone.addEventListener('dragleave', e => {
       e.preventDefault();
       e.stopPropagation();
       zone.classList.remove('dragover');
     });
-
 
     zone.addEventListener('drop', e => {
       e.preventDefault();
@@ -173,7 +154,6 @@
       }
     });
 
-
     input.addEventListener('change', e => {
       if (e.target.files) {
         handleFiles(e.target.files, tag, zoneName);
@@ -182,7 +162,6 @@
     });
   });
 
-
   async function extractTextFromPDF(file) {
     const arrayBuffer = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
@@ -190,12 +169,24 @@
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
-      const strings = content.items.map(item => item.str);
-      fullText += strings.join(' ') + '\n';
+      // Zachowujemy podział na linie według współrzędnej Y tekstu
+      let lastY = null;
+      let pageLines = [];
+      let currentLine = [];
+      for (const item of content.items) {
+        const y = Math.round(item.transform[5]);
+        if (lastY !== null && Math.abs(y - lastY) > 4) {
+          pageLines.push(currentLine.join(' '));
+          currentLine = [];
+        }
+        currentLine.push(item.str);
+        lastY = y;
+      }
+      if (currentLine.length) pageLines.push(currentLine.join(' '));
+      fullText += pageLines.join('\n') + '\n';
     }
     return { text: fullText, pages: pdf.numPages };
   }
-
 
   async function handleFiles(files, tag, zoneName) {
     if (typeof pdfjsLib === 'undefined') {
@@ -205,35 +196,31 @@
     const pdfFiles = Array.from(files).filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
     if (!pdfFiles.length) return;
 
-
     reportEl.textContent = 'Processing files...';
 
-
     const rowRegex = /\b(LAB\d+)\s+(\d+)\s+(DE-(?:T?SO)\d+)\b/g;
-    const headerRegex = /Tracking No\.?:(.*?)(?=Name\s+Optician)/gis;
-    const trackingCodeRegex = /\b[A-Z0-9]{8,}\b/g;
-
+    // Szuka wyłącznie linii zawierającej "Tracking No." i pobiera kody tracking z tej linii (lub kolejnej, jeśli jest zawinięta)
+    const trackingLineRegex = /Tracking No\.?:?\s*([^\n]+(?:\n(?![A-Z][a-z]+:)[^\n]+)*)/gi;
+    // Kody tracking (np. UPS 1Z... lub inne długie kody alfanumeryczne min. 12 znaków, zawierające przynajmniej jedną cyfrę)
+    const trackingCodeRegex = /\b(?=[A-Z0-9]*\d)[A-Z0-9]{12,}\b/g;
 
     try {
       for (const file of pdfFiles) {
         const { text, pages } = await extractTextFromPDF(file);
 
-
         const trackings = new Set();
         let headerMatch;
-        headerRegex.lastIndex = 0;
-        while ((headerMatch = headerRegex.exec(text)) !== null) {
+        trackingLineRegex.lastIndex = 0;
+        while ((headerMatch = trackingLineRegex.exec(text)) !== null) {
           const codes = headerMatch[1].match(trackingCodeRegex);
           if (codes) codes.forEach(c => trackings.add(c));
         }
         const isScraps = trackings.size > 1;
 
-
         let cSO = 0, cTSO = 0, cScraps = 0;
         let match;
         rowRegex.lastIndex = 0;
         const suffix = tag ? `\t${tag}` : '';
-
 
         while ((match = rowRegex.exec(text)) !== null) {
           const line = `${match[1]}\t${match[2]}\t${match[3]}${suffix}`;
@@ -249,7 +236,6 @@
           }
         }
 
-
         const totalFile = cSO + cTSO + cScraps;
         const trList = Array.from(trackings).join(', ') || 'NONE';
         logs.push(`[${zoneName}] ${file.name} | Pages: ${pages} | Trackings (${trackings.size}): ${trList} | DE-SO: ${cSO}, DE-TSO: ${cTSO}, Scraps: ${cScraps} | TOTAL: ${totalFile}`);
@@ -260,17 +246,14 @@
     }
   }
 
-
   function updateUI() {
     document.getElementById('out-so').value = listSO.join('\n');
     document.getElementById('out-tso').value = listTSO.join('\n');
     document.getElementById('out-scraps').value = listScraps.join('\n');
 
-
     document.getElementById('count-so').textContent = listSO.length;
     document.getElementById('count-tso').textContent = listTSO.length;
     document.getElementById('count-scraps').textContent = listScraps.length;
-
 
     const total = listSO.length + listTSO.length + listScraps.length;
     reportEl.textContent =
@@ -279,7 +262,6 @@
       `\n--------------------------------------------------\n` +
       `TOTAL EXTRACTED ROWS: ${total}  (DE-SO: ${listSO.length} | DE-TSO: ${listTSO.length} | Scraps: ${listScraps.length})`;
   }
-
 
   function copyBox(id, btn) {
     const el = document.getElementById(id);
@@ -290,7 +272,6 @@
     btn.classList.add('copied');
     setTimeout(() => { btn.textContent = orig; btn.classList.remove('copied'); }, 1500);
   }
-
 
   function resetAll() {
     listSO = []; listTSO = []; listScraps = []; logs = [];
