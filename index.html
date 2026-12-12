@@ -250,4 +250,24 @@
   function copyBox(id, btn) {
     const el = document.getElementById(id);
     el.select();
-    navigator.clipboard.
+    navigator.clipboard.writeText(el.value);
+    const orig = btn.textContent;
+    btn.textContent = 'Copied!';
+    btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = orig; btn.classList.remove('copied'); }, 1500);
+  }
+
+
+  function resetAll() {
+    listSO = []; listTSO = []; listScraps = []; logs = [];
+    document.getElementById('out-so').value = '';
+    document.getElementById('out-tso').value = '';
+    document.getElementById('out-scraps').value = '';
+    document.getElementById('count-so').textContent = '0';
+    document.getElementById('count-tso').textContent = '0';
+    document.getElementById('count-scraps').textContent = '0';
+    reportEl.textContent = 'Cleared. Drop new PDF files...';
+  }
+</script>
+</body>
+</html>
